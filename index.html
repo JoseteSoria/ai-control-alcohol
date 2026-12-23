@@ -448,4 +448,272 @@
       updateSummary();
     }
 
-  
+    function chgInv(key, delta) {
+      const max = currentCounts[key] || 0;
+      currentInv[key] = Math.max(0, Math.min(max, (currentInv[key] || 0) + delta));
+      updateSummary();
+    }
+
+    function calcDayTotals(counts, invMap, dayInvited) {
+      let ubes = 0, cals = 0, cost = 0, save = 0;
+      DRINKS.forEach(d => {
+        const q = Number(counts[d.key] || 0);
+        const inv = Number(invMap[d.key] || 0);
+        const price = Number(settings.prices[d.key] ?? d.defPrice);
+        ubes += q * d.ube;
+        cals += q * d.cal;
+        if (dayInvited) {
+          save += q * price;
+        } else {
+          cost += Math.max(0, q - inv) * price;
+          save += Math.min(q, inv) * price;
+        }
+      });
+      return { ubes, cals, cost, save };
+    }
+
+    function updateSummary() {
+      const dayInvited = document.getElementById('dayInvited').checked;
+      const t = calcDayTotals(currentCounts, currentInv, dayInvited);
+      document.getElementById('sumUbes').textContent = t.ubes;
+      document.getElementById('sumCals').textContent = t.cals;
+      document.getElementById('sumCost').textContent = t.cost.toFixed(t.cost % 1 === 0 ? 0 : 2) + '€';
+      document.getElementById('sumSave').textContent = t.save.toFixed(t.save % 1 === 0 ? 0 : 2) + '€';
+      document.getElementById('dayBadge').innerHTML = t.ubes === 0 ? '<span class="badge">Sin alcohol ✨</span>' : (dayInvited ? '<span class="badge">Invitado 🎉</span>' : '');
+      renderDrinksUI();
+    }
+
+    function loadDay(dateStr) {
+      document.getElementById('regDate').value = dateStr;
+      const r = records[dateStr];
+      currentCounts = {};
+      currentInv = {};
+      if (r) {
+        DRINKS.forEach(d => { currentCounts[d.key] = Number(r[d.key] || 0); });
+        document.getElementById('dayInvited').checked = r.Invitado === true || r.Invitado === 'Sí';
+        document.getElementById('dayNotes').value = r.Notas || '';
+      } else {
+        document.getElementById('dayInvited').checked = false;
+        document.getElementById('dayNotes').value = '';
+      }
+      updateSummary();
+    }
+
+    function shiftDate(delta) {
+      const d = new Date(document.getElementById('regDate').value + 'T12:00:00');
+      d.setDate(d.getDate() + delta);
+      loadDay(d.toISOString().slice(0, 10));
+    }
+
+    async function saveCurrentDay() {
+      const fecha = document.getElementById('regDate').value;
+      const dayInvited = document.getElementById('dayInvited').checked;
+      const t = calcDayTotals(currentCounts, currentInv, dayInvited);
+      const entry = {
+        Fecha: fecha,
+        Cervezas: currentCounts.Cervezas || 0,
+        Vinos: currentCounts.Vinos || 0,
+        Cubatas: currentCounts.Cubatas || 0,
+        Chupitos: currentCounts.Chupitos || 0,
+        Cocteles: currentCounts.Cocteles || 0,
+        UBEs: t.ubes,
+        Calorias: t.cals,
+        Gasto: Number(t.cost.toFixed(2)),
+        Ahorro: Number(t.save.toFixed(2)),
+        Invitado: dayInvited ? 'Sí' : 'No',
+        Notas: document.getElementById('dayNotes').value.trim()
+      };
+      records[fecha] = entry;
+      localStorage.setItem('ca_records', JSON.stringify(records));
+      showToast('Guardado en el móvil ✅');
+
+      if (settings.sheetUrl) {
+        setStatus('loading', 'Guardando en Sheets...');
+        try {
+          await fetch(settings.sheetUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify(entry)
+          });
+          setStatus('ok', 'Sincronizado con Sheets');
+          showToast('Sincronizado con Google Sheets ☁️');
+        } catch (e) {
+          setStatus('err', 'Error al guardar en Sheets');
+        }
+      }
+    }
+
+    async function syncFromSheets() {
+      const url = (settings.sheetUrl || '').trim();
+      if (!url) { setStatus('', 'Modo local'); return; }
+      setStatus('loading', 'Sincronizando...');
+      const getUrl = url.includes('?') ? url : url + '?action=get';
+      try {
+        const res = await fetch(getUrl);
+        const data = await res.json();
+        if (data && data.status === 'ok' && Array.isArray(data.rows)) {
+          data.rows.forEach(row => {
+            if (row.Fecha) {
+              const f = String(row.Fecha).slice(0, 10);
+              records[f] = Object.assign({}, records[f], row, { Fecha: f });
+            }
+          });
+          localStorage.setItem('ca_records', JSON.stringify(records));
+          loadDay(document.getElementById('regDate').value);
+          setStatus('ok', 'Sincronizado con Sheets');
+          showToast('Datos actualizados desde Sheets ✅');
+        } else {
+          setStatus('err', 'Respuesta no válida');
+        }
+      } catch (e) {
+        setStatus('err', 'Error de conexión');
+        showToast('No se pudo conectar con Sheets');
+      }
+    }
+
+    function saveSheetUrl() {
+      const val = document.getElementById('sheetUrlInput').value.trim();
+      settings.sheetUrl = val;
+      localStorage.setItem('ca_settings', JSON.stringify(settings));
+      syncFromSheets();
+    }
+
+    function renderSettingsUI() {
+      document.getElementById('sheetUrlInput').value = settings.sheetUrl || '';
+      document.getElementById('goalUbesVal').textContent = settings.goalUbes;
+      document.getElementById('goalSoberVal').textContent = settings.goalSober;
+      document.getElementById('pricesList').innerHTML = DRINKS.map(d => `
+        <div class="price-row">
+          <span>${d.emoji} ${d.label}</span>
+          <input type="number" step="0.1" id="price_${d.key}" value="${Number(settings.prices[d.key] ?? d.defPrice).toFixed(2)}" />
+        </div>`).join('');
+    }
+
+    function saveSettings() {
+      DRINKS.forEach(d => {
+        settings.prices[d.key] = Number(document.getElementById('price_' + d.key).value) || d.defPrice;
+      });
+      localStorage.setItem('ca_settings', JSON.stringify(settings));
+      updateSummary();
+      showToast('Objetivos y precios guardados ✅');
+    }
+
+    function setQuickRange(days, btn) {
+      document.querySelectorAll('#tab-stats .chip').forEach(c => c.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      const to = new Date();
+      const from = new Date();
+      from.setDate(to.getDate() - days + 1);
+      document.getElementById('statFrom').value = from.toISOString().slice(0, 10);
+      document.getElementById('statTo').value = to.toISOString().slice(0, 10);
+      renderStats();
+    }
+
+    function setYearRange(btn) {
+      document.querySelectorAll('#tab-stats .chip').forEach(c => c.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      const now = new Date();
+      document.getElementById('statFrom').value = `${now.getFullYear()}-01-01`;
+      document.getElementById('statTo').value = todayISO();
+      renderStats();
+    }
+
+    function renderStats() {
+      const from = document.getElementById('statFrom').value;
+      const to = document.getElementById('statTo').value;
+      if (!from || !to) return;
+      const labels = [], ubeData = [], costData = [];
+      let totalUbes = 0, totalCost = 0, totalSave = 0, soberDays = 0, days = 0;
+      const mix = Object.fromEntries(DRINKS.map(d => [d.label, 0]));
+
+      for (let d = new Date(from + 'T12:00:00'); d.toISOString().slice(0, 10) <= to; d.setDate(d.getDate() + 1)) {
+        const key = d.toISOString().slice(0, 10);
+        const r = records[key];
+        days++;
+        labels.push(key.slice(5));
+        const u = r ? Number(r.UBEs || 0) : 0;
+        const c = r ? Number(r.Gasto || 0) : 0;
+        const s = r ? Number(r.Ahorro || 0) : 0;
+        ubeData.push(u); costData.push(c);
+        totalUbes += u; totalCost += c; totalSave += s;
+        if (u === 0) soberDays++;
+        if (r) DRINKS.forEach(dr => mix[dr.label] += Number(r[dr.key] || 0));
+      }
+
+      const weeks = Math.max(1, days / 7);
+      document.getElementById('stUbes').textContent = totalUbes;
+      document.getElementById('stWeekly').textContent = (totalUbes / weeks).toFixed(1);
+      document.getElementById('stSober').textContent = soberDays;
+      document.getElementById('stCost').textContent = totalCost.toFixed(2) + '€';
+      document.getElementById('stSave').textContent = totalSave.toFixed(2) + '€';
+
+      drawChart('chartUbes', 'bar', labels, ubeData, '#818cf8', 'UBEs');
+      drawChart('chartCost', 'line', labels, costData, '#14b8a6', '€');
+      drawChart('chartMix', 'doughnut', Object.keys(mix), Object.values(mix), ['#6366f1','#fb7185','#f59e0b','#14b8a6','#a855f7'], 'Unidades');
+    }
+
+    function drawChart(id, type, labels, data, color, label) {
+      if (charts[id]) charts[id].destroy();
+      const ctx = document.getElementById(id).getContext('2d');
+      charts[id] = new Chart(ctx, {
+        type,
+        data: {
+          labels,
+          datasets: [{
+            label, data,
+            backgroundColor: type === 'doughnut' ? color : (type === 'line' ? 'rgba(20,184,166,0.2)' : color),
+            borderColor: type === 'doughnut' ? '#131c31' : color,
+            borderWidth: 2, fill: type === 'line', tension: 0.3
+          }]
+        },
+        options: {
+          responsive: true,
+          plugins: { legend: { display: type === 'doughnut', labels: { color: '#cbd5e1' } } },
+          scales: type === 'doughnut' ? {} : {
+            x: { ticks: { color: '#94a3b8', maxTicksLimit: 8 }, grid: { display: false } },
+            y: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(255,255,255,0.06)' }, beginAtZero: true }
+          }
+        }
+      });
+    }
+
+    function renderHistory() {
+      const list = document.getElementById('historyList');
+      const keys = Object.keys(records).sort((a, b) => b.localeCompare(a));
+      if (!keys.length) {
+        list.innerHTML = '<p style="color:var(--muted);font-size:13px;">Aún no hay registros guardados.</p>';
+        return;
+      }
+      list.innerHTML = keys.map(k => {
+        const r = records[k];
+        const summary = DRINKS.filter(d => Number(r[d.key] || 0) > 0).map(d => `${r[d.key]} ${d.emoji}`).join(' · ') || 'Sin alcohol';
+        return `
+          <div class="hist-item" onclick="loadDay('${k}'); switchTab('registro', document.querySelector('nav button'));">
+            <div class="hist-top">
+              <strong>${k}</strong>
+              <span><strong>${Number(r.UBEs || 0)} UBEs</strong> · ${Number(r.Gasto || 0).toFixed(2)}€ ${r.Invitado === 'Sí' ? '<span class="badge">Invitado</span>' : ''}</span>
+            </div>
+            <div style="font-size:12px;color:var(--muted)">${summary}${r.Notas ? ' — ' + r.Notas : ''}</div>
+          </div>`;
+      }).join('');
+    }
+
+    function exportCSV() {
+      const headers = ['Fecha','Cervezas','Vinos','Cubatas','Chupitos','Cocteles','UBEs','Calorias','Gasto','Ahorro','Invitado','Notas'];
+      const rows = Object.values(records).sort((a, b) => a.Fecha.localeCompare(b.Fecha))
+        .map(r => headers.map(h => JSON.stringify(r[h] ?? '')).join(','));
+      const blob = new Blob([headers.join(',') + '\n' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'control_alcohol.csv';
+      a.click();
+    }
+
+    // Inicio
+    renderSettingsUI();
+    loadDay(todayISO());
+    setQuickRange(30, document.querySelector('#tab-stats .chip.active'));
+    syncFromSheets();
+  </script>
+</body>
+</html>
