@@ -1,6 +1,6 @@
 {
-  "name": "Control de Alcohol",
-  "short_name": "Control Alcohol",
+  "name": "OHmetro",
+  "short_name": "OHmetro",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
