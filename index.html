@@ -105,7 +105,9 @@
     .kpi.ube .val { color: #818cf8; }
     .kpi.cal .val { color: var(--amber); }
     .kpi.cost .val { color: var(--text); }
-    .kpi.save .val { color: var(--teal); }
+    .kpi.ok .val { color: var(--teal); }
+    .kpi.warn .val { color: var(--amber); }
+    .kpi.bad .val { color: var(--coral); }
     .toggle-row {
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
     }
@@ -147,7 +149,17 @@
     .inv-controls { display: flex; align-items: center; gap: 6px; }
     .inv-btn {
       width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--border);
-      background: var(--card); color: var(--teal); font-weight: 700; cursor: pointer;
+      background: var(--card); color: var(--muted); font-weight: 700; cursor: pointer;
+    }
+    .progress-wrap {
+      background: var(--card-2); border-radius: 999px; height: 10px; overflow: hidden; margin-top: 6px;
+    }
+    .progress-bar {
+      height: 100%; border-radius: 999px; transition: width .3s ease, background .3s ease;
+      background: var(--teal);
+    }
+    .progress-meta {
+      display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 6px;
     }
     textarea, input[type="text"], input[type="url"], input[type="number"] {
       width: 100%; background: var(--card-2); border: 1px solid var(--border);
@@ -183,6 +195,9 @@
     .badge {
       font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
       background: rgba(20,184,166,0.18); color: var(--teal);
+    }
+    .badge.muted {
+      background: rgba(148,163,184,0.16); color: var(--muted);
     }
     nav {
       position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
@@ -238,15 +253,15 @@
           <div class="kpi ube"><div class="val" id="sumUbes">0</div><div class="lbl">UBEs</div></div>
           <div class="kpi cal"><div class="val" id="sumCals">0</div><div class="lbl">kcal</div></div>
           <div class="kpi cost"><div class="val" id="sumCost">0€</div><div class="lbl">Gasto</div></div>
-          <div class="kpi save"><div class="val" id="sumSave">0€</div><div class="lbl">Ahorro</div></div>
+          <div class="kpi ok" id="kpiWeekPct"><div class="val" id="sumWeekPct">0%</div><div class="lbl">Obj. sem.</div></div>
         </div>
       </div>
 
       <div class="card">
         <div class="toggle-row">
           <div>
-            <strong>🎉 Día invitado / Barra libre (0 €)</strong>
-            <small>Ideal para bodas, cumpleaños o eventos</small>
+            <strong>Día invitado / Barra libre (0 €)</strong>
+            <small>No suma gasto, pero sí UBEs y kcal</small>
           </div>
           <label class="switch">
             <input type="checkbox" id="dayInvited" onchange="updateSummary()" />
@@ -256,7 +271,7 @@
       </div>
 
       <div class="card">
-        <div class="card-title"><span>Bebidas del día</span><span>Marca invitadas</span></div>
+        <div class="card-title"><span>Bebidas del día</span><span>Ajustar invitadas</span></div>
         <div id="drinksList"></div>
       </div>
 
@@ -270,6 +285,15 @@
 
     <!-- ESTADÍSTICAS -->
     <section class="tab-pane" id="tab-stats">
+      <div class="card">
+        <div class="card-title"><span>Progreso de esta semana</span><span id="stStreakBadge"></span></div>
+        <div class="progress-wrap"><div class="progress-bar" id="weekProgressBar" style="width:0%"></div></div>
+        <div class="progress-meta">
+          <span id="weekUbesText">0 / 14 UBEs</span>
+          <span id="weekSoberText">0 / 3 días sin alcohol</span>
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-title">Periodo de análisis</div>
         <div class="chips">
@@ -287,9 +311,10 @@
       <div class="stats-kpi">
         <div class="kpi ube"><div class="val" id="stUbes">0</div><div class="lbl">UBEs totales</div></div>
         <div class="kpi"><div class="val" id="stWeekly">0</div><div class="lbl">Media UBEs/sem</div></div>
-        <div class="kpi cal"><div class="val" id="stSober">0</div><div class="lbl">Días sin alcohol</div></div>
+        <div class="kpi ok"><div class="val" id="stSober">0</div><div class="lbl">Días sin alcohol</div></div>
+        <div class="kpi" id="kpiTrend"><div class="val" id="stTrend">—</div><div class="lbl">Tendencia vs ant.</div></div>
         <div class="kpi cost"><div class="val" id="stCost">0€</div><div class="lbl">Gasto total</div></div>
-        <div class="kpi save" style="grid-column: span 2;"><div class="val" id="stSave">0€</div><div class="lbl">Ahorro por invitaciones</div></div>
+        <div class="kpi cal"><div class="val" id="stCostWeekly">0€</div><div class="lbl">Media gasto/sem</div></div>
       </div>
 
       <div class="card"><div class="card-title">Evolución diaria de UBEs</div><canvas id="chartUbes"></canvas></div>
@@ -378,6 +403,48 @@
       return d.toISOString().slice(0, 10);
     }
 
+    function getMondayISO(dateStr) {
+      const d = new Date(dateStr + 'T12:00:00');
+      const day = d.getDay();
+      const diff = (day === 0 ? -6 : 1) - day;
+      d.setDate(d.getDate() + diff);
+      return d.toISOString().slice(0, 10);
+    }
+
+    function calcWeekStats(dateStr, overrideUbes) {
+      const mon = new Date(getMondayISO(dateStr) + 'T12:00:00');
+      let ubes = 0, sober = 0;
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(mon);
+        d.setDate(mon.getDate() + i);
+        const key = d.toISOString().slice(0, 10);
+        if (key === dateStr && overrideUbes !== undefined) {
+          ubes += overrideUbes;
+          if (overrideUbes === 0) sober++;
+        } else {
+          const r = records[key];
+          const u = r ? Number(r.UBEs || 0) : 0;
+          ubes += u;
+          if (r && u === 0) sober++;
+        }
+      }
+      return { ubes, sober };
+    }
+
+    function calcCurrentStreak() {
+      let streak = 0;
+      const d = new Date(todayISO() + 'T12:00:00');
+      for (let i = 0; i < 365; i++) {
+        const key = d.toISOString().slice(0, 10);
+        const r = records[key];
+        if (!r) break;
+        if (Number(r.UBEs || 0) === 0) streak++;
+        else break;
+        d.setDate(d.getDate() - 1);
+      }
+      return streak;
+    }
+
     function showToast(msg) {
       const t = document.getElementById('toast');
       t.textContent = msg;
@@ -406,6 +473,7 @@
       settings[key] = Math.max(min, Math.min(max, Number(settings[key] ?? 0) + delta));
       document.getElementById(key + 'Val').textContent = settings[key];
       localStorage.setItem('ca_settings', JSON.stringify(settings));
+      updateSummary();
     }
 
     function renderDrinksUI() {
@@ -432,12 +500,12 @@
                 <button class="c-btn plus" onclick="chgDrink('${d.key}', 1)">+</button>
               </div>
             </div>
-            ${q > 0 ? `
+            ${q > 0 && !dayInv ? `
               <div class="drink-inv">
-                <span>¿Cuántas fueron invitadas?</span>
+                <span>Invitadas (0 €):</span>
                 <div class="inv-controls">
                   <button class="inv-btn" onclick="chgInv('${d.key}', -1)">−</button>
-                  <span style="min-width:16px;text-align:center;color:var(--teal);font-weight:700">${inv}</span>
+                  <span style="min-width:16px;text-align:center;color:var(--muted);font-weight:700">${inv}</span>
                   <button class="inv-btn" onclick="chgInv('${d.key}', 1)">+</button>
                 </div>
               </div>` : ''}
@@ -458,31 +526,39 @@
     }
 
     function calcDayTotals(counts, invMap, dayInvited) {
-      let ubes = 0, cals = 0, cost = 0, save = 0;
+      let ubes = 0, cals = 0, cost = 0;
       DRINKS.forEach(d => {
         const q = Number(counts[d.key] || 0);
         const inv = Number(invMap[d.key] || 0);
         const price = Number(settings.prices[d.key] ?? d.defPrice);
         ubes += q * d.ube;
         cals += q * d.cal;
-        if (dayInvited) {
-          save += q * price;
-        } else {
+        if (!dayInvited) {
           cost += Math.max(0, q - inv) * price;
-          save += Math.min(q, inv) * price;
         }
       });
-      return { ubes, cals, cost, save };
+      return { ubes, cals, cost };
     }
 
     function updateSummary() {
       const dayInvited = document.getElementById('dayInvited').checked;
       const t = calcDayTotals(currentCounts, currentInv, dayInvited);
+      const dateStr = document.getElementById('regDate').value || todayISO();
+      const ws = calcWeekStats(dateStr, t.ubes);
+      const goal = Math.max(1, Number(settings.goalUbes || 14));
+      const pct = Math.round((ws.ubes / goal) * 100);
+
       document.getElementById('sumUbes').textContent = t.ubes;
       document.getElementById('sumCals').textContent = t.cals;
       document.getElementById('sumCost').textContent = t.cost.toFixed(t.cost % 1 === 0 ? 0 : 2) + '€';
-      document.getElementById('sumSave').textContent = t.save.toFixed(t.save % 1 === 0 ? 0 : 2) + '€';
-      document.getElementById('dayBadge').innerHTML = t.ubes === 0 ? '<span class="badge">Sin alcohol ✨</span>' : (dayInvited ? '<span class="badge">Invitado 🎉</span>' : '');
+      document.getElementById('sumWeekPct').textContent = pct + '%';
+
+      const kpiPct = document.getElementById('kpiWeekPct');
+      kpiPct.className = 'kpi ' + (pct > 100 ? 'bad' : (pct >= 75 ? 'warn' : 'ok'));
+
+      document.getElementById('dayBadge').innerHTML = t.ubes === 0
+        ? '<span class="badge">Sin alcohol</span>'
+        : (dayInvited ? '<span class="badge muted">Día invitado</span>' : '');
       renderDrinksUI();
     }
 
@@ -522,7 +598,7 @@
         UBEs: t.ubes,
         Calorias: t.cals,
         Gasto: Number(t.cost.toFixed(2)),
-        Ahorro: Number(t.save.toFixed(2)),
+        Ahorro: 0,
         Invitado: dayInvited ? 'Sí' : 'No',
         Notas: document.getElementById('dayNotes').value.trim()
       };
@@ -625,8 +701,22 @@
       const from = document.getElementById('statFrom').value;
       const to = document.getElementById('statTo').value;
       if (!from || !to) return;
+
+      // Progreso semanal actual y racha
+      const ws = calcWeekStats(todayISO());
+      const goalUbes = Math.max(1, Number(settings.goalUbes || 14));
+      const goalSober = Number(settings.goalSober || 3);
+      const pct = Math.min(100, Math.round((ws.ubes / goalUbes) * 100));
+      const bar = document.getElementById('weekProgressBar');
+      bar.style.width = pct + '%';
+      bar.style.background = ws.ubes > goalUbes ? 'var(--coral)' : (pct >= 75 ? 'var(--amber)' : 'var(--teal)');
+      document.getElementById('weekUbesText').textContent = `${ws.ubes} / ${goalUbes} UBEs`;
+      document.getElementById('weekSoberText').textContent = `${ws.sober} / ${goalSober} días sin alcohol`;
+      const streak = calcCurrentStreak();
+      document.getElementById('stStreakBadge').innerHTML = streak > 0 ? `<span class="badge">Racha: ${streak}d</span>` : '';
+
       const labels = [], ubeData = [], costData = [];
-      let totalUbes = 0, totalCost = 0, totalSave = 0, soberDays = 0, days = 0;
+      let totalUbes = 0, totalCost = 0, soberDays = 0, days = 0;
       const mix = Object.fromEntries(DRINKS.map(d => [d.label, 0]));
 
       for (let d = new Date(from + 'T12:00:00'); d.toISOString().slice(0, 10) <= to; d.setDate(d.getDate() + 1)) {
@@ -636,11 +726,37 @@
         labels.push(key.slice(5));
         const u = r ? Number(r.UBEs || 0) : 0;
         const c = r ? Number(r.Gasto || 0) : 0;
-        const s = r ? Number(r.Ahorro || 0) : 0;
         ubeData.push(u); costData.push(c);
-        totalUbes += u; totalCost += c; totalSave += s;
+        totalUbes += u; totalCost += c;
         if (u === 0) soberDays++;
         if (r) DRINKS.forEach(dr => mix[dr.label] += Number(r[dr.key] || 0));
+      }
+
+      // Tendencia respecto al periodo anterior equivalente
+      let prevUbes = 0, prevHasData = false;
+      const prevEnd = new Date(from + 'T12:00:00');
+      prevEnd.setDate(prevEnd.getDate() - 1);
+      for (let i = 0; i < days; i++) {
+        const d = new Date(prevEnd);
+        d.setDate(prevEnd.getDate() - i);
+        const r = records[d.toISOString().slice(0, 10)];
+        if (r) { prevHasData = true; prevUbes += Number(r.UBEs || 0); }
+      }
+
+      const kpiTrend = document.getElementById('kpiTrend');
+      const stTrend = document.getElementById('stTrend');
+      if (!prevHasData || prevUbes === 0) {
+        stTrend.textContent = '—';
+        kpiTrend.className = 'kpi';
+      } else {
+        const diffPct = Math.round(((totalUbes - prevUbes) / prevUbes) * 100);
+        if (diffPct <= 0) {
+          stTrend.textContent = `↓ ${diffPct}%`;
+          kpiTrend.className = 'kpi ok';
+        } else {
+          stTrend.textContent = `↑ +${diffPct}%`;
+          kpiTrend.className = 'kpi bad';
+        }
       }
 
       const weeks = Math.max(1, days / 7);
@@ -648,7 +764,7 @@
       document.getElementById('stWeekly').textContent = (totalUbes / weeks).toFixed(1);
       document.getElementById('stSober').textContent = soberDays;
       document.getElementById('stCost').textContent = totalCost.toFixed(2) + '€';
-      document.getElementById('stSave').textContent = totalSave.toFixed(2) + '€';
+      document.getElementById('stCostWeekly').textContent = (totalCost / weeks).toFixed(2) + '€';
 
       drawChart('chartUbes', 'bar', labels, ubeData, '#818cf8', 'UBEs');
       drawChart('chartCost', 'line', labels, costData, '#14b8a6', '€');
@@ -694,7 +810,7 @@
           <div class="hist-item" onclick="loadDay('${k}'); switchTab('registro', document.querySelector('nav button'));">
             <div class="hist-top">
               <strong>${k}</strong>
-              <span><strong>${Number(r.UBEs || 0)} UBEs</strong> · ${Number(r.Gasto || 0).toFixed(2)}€ ${r.Invitado === 'Sí' ? '<span class="badge">Invitado</span>' : ''}</span>
+              <span><strong>${Number(r.UBEs || 0)} UBEs</strong> · ${Number(r.Gasto || 0).toFixed(2)}€ ${r.Invitado === 'Sí' ? '<span class="badge muted">Invitado</span>' : ''}</span>
             </div>
             <div style="font-size:12px;color:var(--muted)">${summary}${r.Notas ? ' — ' + r.Notas : ''}</div>
           </div>`;
@@ -702,7 +818,7 @@
     }
 
     function exportCSV() {
-      const headers = ['Fecha','Cervezas','Vinos','Cubatas','Chupitos','Cocteles','UBEs','Calorias','Gasto','Ahorro','Invitado','Notas'];
+      const headers = ['Fecha','Cervezas','Vinos','Cubatas','Chupitos','Cocteles','UBEs','Calorias','Gasto','Invitado','Notas'];
       const rows = Object.values(records).sort((a, b) => a.Fecha.localeCompare(b.Fecha))
         .map(r => headers.map(h => JSON.stringify(r[h] ?? '')).join(','));
       const blob = new Blob([headers.join(',') + '\n' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
