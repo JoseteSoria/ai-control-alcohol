@@ -569,9 +569,18 @@
       currentInv = {};
       if (r) {
         DRINKS.forEach(d => { currentCounts[d.key] = Number(r[d.key] || 0); });
-        document.getElementById('dayInvited').checked = r.Invitado === true || r.Invitado === 'Sí';
+        try {
+          currentInv = typeof r.Invitadas === 'string'
+            ? JSON.parse(r.Invitadas || '{}')
+            : (r.Invitadas || {});
+        } catch (e) {
+          currentInv = {};
+        }
+        const invVal = String(r.Invitado || '').trim().toLowerCase();
+        document.getElementById('dayInvited').checked = (r.Invitado === true || invVal === 'sí' || invVal === 'si');
         document.getElementById('dayNotes').value = r.Notas || '';
       } else {
+        currentInv = {};
         document.getElementById('dayInvited').checked = false;
         document.getElementById('dayNotes').value = '';
       }
@@ -595,6 +604,7 @@
         Cubatas: currentCounts.Cubatas || 0,
         Chupitos: currentCounts.Chupitos || 0,
         Cocteles: currentCounts.Cocteles || 0,
+        Invitadas: JSON.stringify(currentInv || {}),
         UBEs: t.ubes,
         Calorias: t.cals,
         Gasto: Number(t.cost.toFixed(2)),
@@ -634,7 +644,11 @@
           data.rows.forEach(row => {
             if (row.Fecha) {
               const f = String(row.Fecha).slice(0, 10);
-              records[f] = Object.assign({}, records[f], row, { Fecha: f });
+              const merged = Object.assign({}, records[f], row, { Fecha: f });
+              if (!row.Invitadas && records[f] && records[f].Invitadas) {
+                merged.Invitadas = records[f].Invitadas;
+              }
+              records[f] = merged;
             }
           });
           localStorage.setItem('ca_records', JSON.stringify(records));
@@ -702,7 +716,6 @@
       const to = document.getElementById('statTo').value;
       if (!from || !to) return;
 
-      // Progreso semanal actual y racha
       const ws = calcWeekStats(todayISO());
       const goalUbes = Math.max(1, Number(settings.goalUbes || 14));
       const goalSober = Number(settings.goalSober || 3);
@@ -732,7 +745,6 @@
         if (r) DRINKS.forEach(dr => mix[dr.label] += Number(r[dr.key] || 0));
       }
 
-      // Tendencia respecto al periodo anterior equivalente
       let prevUbes = 0, prevHasData = false;
       const prevEnd = new Date(from + 'T12:00:00');
       prevEnd.setDate(prevEnd.getDate() - 1);
@@ -824,7 +836,7 @@
       const blob = new Blob([headers.join(',') + '\n' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = 'control_alcohol.csv';
+      a.download = 'ohmetro.csv';
       a.click();
     }
 
