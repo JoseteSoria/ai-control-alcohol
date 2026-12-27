@@ -184,6 +184,7 @@
     .stats-kpi { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
     .stats-kpi .kpi { padding: 12px; }
     .stats-kpi .kpi .val { font-size: 20px; }
+    .stats-kpi.in-card { margin-bottom: 0; }
     .price-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 10px; }
     .price-row input { width: 95px; text-align: right; }
     .hist-item {
@@ -318,7 +319,17 @@
       </div>
 
       <div class="card"><div class="card-title">Evolución diaria de UBEs</div><canvas id="chartUbes"></canvas></div>
-      <div class="card"><div class="card-title">Gasto diario (€)</div><canvas id="chartCost"></canvas></div>
+
+      <div class="card">
+        <div class="card-title"><span>Análisis de objetivos y rachas</span><span class="badge muted">Histórico</span></div>
+        <div class="stats-kpi in-card">
+          <div class="kpi ok"><div class="val" id="kpiWeekStreak">0</div><div class="lbl">Racha sem. objetivo</div></div>
+          <div class="kpi ube"><div class="val" id="kpiCompliance">—</div><div class="lbl">Semanas cumplidas</div></div>
+          <div class="kpi ok"><div class="val" id="kpiBestSober">0</div><div class="lbl">Mejor racha 0 UBEs</div></div>
+          <div class="kpi" id="kpiProjWrap"><div class="val" id="kpiProjection">0</div><div class="lbl">Proyección sem.</div></div>
+        </div>
+      </div>
+
       <div class="card"><div class="card-title">Desglose por bebida</div><canvas id="chartMix"></canvas></div>
     </section>
 
@@ -443,6 +454,58 @@
         d.setDate(d.getDate() - 1);
       }
       return streak;
+    }
+
+    function calcBestSoberStreak() {
+      const keys = Object.keys(records).sort();
+      let best = 0, current = 0, prevDate = null;
+      keys.forEach(k => {
+        const u = Number(records[k].UBEs || 0);
+        if (u === 0) {
+          if (prevDate) {
+            const diff = Math.round((new Date(k + 'T12:00:00') - new Date(prevDate + 'T12:00:00')) / 86400000);
+            current = (diff === 1) ? current + 1 : 1;
+          } else {
+            current = 1;
+          }
+          if (current > best) best = current;
+          prevDate = k;
+        } else {
+          current = 0;
+          prevDate = null;
+        }
+      });
+      return best;
+    }
+
+    function calcGoalAnalytics() {
+      const goalUbes = Number(settings.goalUbes || 14);
+      const currentMon = getMondayISO(todayISO());
+      const weekMap = {};
+      Object.keys(records).forEach(k => {
+        const m = getMondayISO(k);
+        if (m < currentMon) { // solo semanas cerradas
+          weekMap[m] = (weekMap[m] || 0) + Number(records[k].UBEs || 0);
+        }
+      });
+      const weeks = Object.keys(weekMap).sort();
+      let metCount = 0;
+      weeks.forEach(w => { if (weekMap[w] <= goalUbes) metCount++; });
+      const compliance = weeks.length ? Math.round((metCount / weeks.length) * 100) + '%' : '—';
+
+      let streak = 0;
+      for (let i = weeks.length - 1; i >= 0; i--) {
+        if (weekMap[weeks[i]] <= goalUbes) streak++;
+        else break;
+      }
+
+      // Proyección de la semana en curso
+      const today = new Date(todayISO() + 'T12:00:00');
+      const dayOfWeek = today.getDay() === 0 ? 7 : today.getDay(); // 1=lun..7=dom
+      const ws = calcWeekStats(todayISO());
+      const projection = Math.round((ws.ubes / dayOfWeek) * 7);
+
+      return { streak, compliance, bestSober: calcBestSoberStreak(), projection, goalUbes };
     }
 
     function showToast(msg) {
@@ -728,7 +791,16 @@
       const streak = calcCurrentStreak();
       document.getElementById('stStreakBadge').innerHTML = streak > 0 ? `<span class="badge">Racha: ${streak}d</span>` : '';
 
-      const labels = [], ubeData = [], costData = [];
+      // KPIs de objetivos y rachas
+      const ga = calcGoalAnalytics();
+      document.getElementById('kpiWeekStreak').textContent = ga.streak + (ga.streak === 1 ? ' sem' : ' sem');
+      document.getElementById('kpiCompliance').textContent = ga.compliance;
+      document.getElementById('kpiBestSober').textContent = ga.bestSober + ' d';
+      document.getElementById('kpiProjection').textContent = ga.projection + ' UBEs';
+      const projWrap = document.getElementById('kpiProjWrap');
+      projWrap.className = 'kpi ' + (ga.projection > ga.goalUbes ? 'bad' : (ga.projection >= ga.goalUbes * 0.75 ? 'warn' : 'ok'));
+
+      const labels = [], ubeData = [];
       let totalUbes = 0, totalCost = 0, soberDays = 0, days = 0;
       const mix = Object.fromEntries(DRINKS.map(d => [d.label, 0]));
 
@@ -739,7 +811,7 @@
         labels.push(key.slice(5));
         const u = r ? Number(r.UBEs || 0) : 0;
         const c = r ? Number(r.Gasto || 0) : 0;
-        ubeData.push(u); costData.push(c);
+        ubeData.push(u);
         totalUbes += u; totalCost += c;
         if (u === 0) soberDays++;
         if (r) DRINKS.forEach(dr => mix[dr.label] += Number(r[dr.key] || 0));
@@ -779,7 +851,6 @@
       document.getElementById('stCostWeekly').textContent = (totalCost / weeks).toFixed(2) + '€';
 
       drawChart('chartUbes', 'bar', labels, ubeData, '#818cf8', 'UBEs');
-      drawChart('chartCost', 'line', labels, costData, '#14b8a6', '€');
       drawChart('chartMix', 'doughnut', Object.keys(mix), Object.values(mix), ['#6366f1','#fb7185','#f59e0b','#14b8a6','#a855f7'], 'Unidades');
     }
 
@@ -792,9 +863,9 @@
           labels,
           datasets: [{
             label, data,
-            backgroundColor: type === 'doughnut' ? color : (type === 'line' ? 'rgba(20,184,166,0.2)' : color),
+            backgroundColor: type === 'doughnut' ? color : color,
             borderColor: type === 'doughnut' ? '#131c31' : color,
-            borderWidth: 2, fill: type === 'line', tension: 0.3
+            borderWidth: 2
           }]
         },
         options: {
